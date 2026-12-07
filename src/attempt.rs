@@ -31,7 +31,7 @@ impl EncodeLabelValue for RouteLabel {
 /// The in-flight gauge can only move through a guard, so it cannot be left unbalanced:
 ///
 /// ```compile_fail
-/// let metrics = reqwest_metered::Metrics::new("m");
+/// let metrics = reqwest_metered::Families::default().module("m");
 /// metrics.inc_active(reqwest_metered::MethodLabel::Get, reqwest_metered::RouteLabel("r"));
 /// ```
 ///
