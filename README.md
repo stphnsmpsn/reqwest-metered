@@ -23,10 +23,10 @@ Register one `Families` per process and hand each client a `Metrics` handle with
 ## Raw reqwest
 
 ```rust
-use reqwest_metered::{Attempt, Metrics};
+use reqwest_metered::{Attempt, MethodLabel, Metrics};
 
 let metrics = Metrics::new("search");
-let attempt = Attempt::begin(&metrics, "GET", "searchItems");
+let attempt = Attempt::begin(&metrics, MethodLabel::Get, "searchItems");
 let result = client.get(url).send().await;
 attempt.finish(&result);
 ```

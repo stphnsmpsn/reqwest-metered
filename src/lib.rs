@@ -5,6 +5,8 @@
 //! feature, [`MetricsMiddleware`] does the same inside a `reqwest-middleware` stack.
 #![forbid(unsafe_code)]
 
+mod attempt;
 mod metrics;
 
+pub use attempt::{Attempt, MethodLabel, RouteLabel, UNKNOWN_ROUTE};
 pub use metrics::{Families, Metrics, StatusLabel};

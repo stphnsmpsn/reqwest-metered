@@ -12,6 +12,8 @@ use prometheus_client::{
     registry::Registry,
 };
 
+use crate::MethodLabel;
+
 /// Histogram buckets for request duration, in seconds.
 const DURATION_BUCKETS: [f64; 11] = [
     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
@@ -42,13 +44,13 @@ impl From<reqwest::StatusCode> for StatusLabel {
 
 /// Labels for a completed request attempt.
 ///
-/// `module` identifies which client emitted the series. `method` and `path` are `&'static str`
-/// by construction: the method comes from a fixed well-known set and the path from a route
-/// label, never from the request URL, which can embed credentials and has unbounded cardinality.
+/// `module` identifies which client emitted the series. `method` is a closed set and `path` is
+/// a `&'static str` route label, never the request URL, which can embed credentials and has
+/// unbounded cardinality.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct RequestLabels {
     module: Cow<'static, str>,
-    method: &'static str,
+    method: MethodLabel,
     path: &'static str,
     status_code: StatusLabel,
 }
@@ -57,7 +59,7 @@ struct RequestLabels {
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct AttemptLabels {
     module: Cow<'static, str>,
-    method: &'static str,
+    method: MethodLabel,
     path: &'static str,
 }
 
@@ -151,7 +153,7 @@ impl Metrics {
     /// Record a completed attempt's status and duration.
     pub fn record_request(
         &self,
-        method: &'static str,
+        method: MethodLabel,
         path: &'static str,
         status: StatusLabel,
         elapsed_secs: f64,
@@ -168,7 +170,7 @@ impl Metrics {
     }
 
     /// Increment the in-flight gauge as an attempt starts.
-    pub fn inc_active(&self, method: &'static str, path: &'static str) {
+    pub fn inc_active(&self, method: MethodLabel, path: &'static str) {
         self.families
             .active_requests
             .get_or_create(&self.attempt_labels(method, path))
@@ -176,7 +178,7 @@ impl Metrics {
     }
 
     /// Decrement the in-flight gauge as an attempt finishes.
-    pub fn dec_active(&self, method: &'static str, path: &'static str) {
+    pub fn dec_active(&self, method: MethodLabel, path: &'static str) {
         self.families
             .active_requests
             .get_or_create(&self.attempt_labels(method, path))
@@ -184,14 +186,14 @@ impl Metrics {
     }
 
     /// Count a retry (an attempt after the first for a logical request).
-    pub fn inc_retry(&self, method: &'static str, path: &'static str) {
+    pub fn inc_retry(&self, method: MethodLabel, path: &'static str) {
         self.families
             .retries
             .get_or_create(&self.attempt_labels(method, path))
             .inc();
     }
 
-    fn attempt_labels(&self, method: &'static str, path: &'static str) -> AttemptLabels {
+    fn attempt_labels(&self, method: MethodLabel, path: &'static str) -> AttemptLabels {
         AttemptLabels {
             module: self.module.clone(),
             method,
@@ -219,10 +221,13 @@ mod tests {
         families.register(&mut registry);
         families
             .module("a")
-            .record_request("GET", "/x", StatusLabel::Code(200), 0.01);
-        families
-            .module(String::from("b"))
-            .record_request("GET", "/x", StatusLabel::Error, 0.02);
+            .record_request(MethodLabel::Get, "/x", StatusLabel::Code(200), 0.01);
+        families.module(String::from("b")).record_request(
+            MethodLabel::Get,
+            "/x",
+            StatusLabel::Error,
+            0.02,
+        );
         let out = encode(&registry);
         assert!(
             out.contains(
@@ -241,7 +246,7 @@ mod tests {
     #[test]
     fn retries_family_encodes_with_total_suffix() {
         let metrics = Metrics::new("m");
-        metrics.inc_retry("GET", "/r");
+        metrics.inc_retry(MethodLabel::Get, "/r");
         let mut registry = Registry::default();
         metrics.families().register(&mut registry);
         let out = encode(&registry);
@@ -254,9 +259,9 @@ mod tests {
     #[test]
     fn active_requests_go_up_and_down() {
         let metrics = Metrics::new("m");
-        metrics.inc_active("POST", "/a");
-        metrics.inc_active("POST", "/a");
-        metrics.dec_active("POST", "/a");
+        metrics.inc_active(MethodLabel::Post, "/a");
+        metrics.inc_active(MethodLabel::Post, "/a");
+        metrics.dec_active(MethodLabel::Post, "/a");
         let mut registry = Registry::default();
         metrics.families().register(&mut registry);
         let out = encode(&registry);
