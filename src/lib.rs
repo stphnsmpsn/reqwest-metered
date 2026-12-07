@@ -7,6 +7,10 @@
 
 mod attempt;
 mod metrics;
+#[cfg(feature = "middleware")]
+mod middleware;
 
 pub use attempt::{Attempt, MethodLabel, RouteLabel, UNKNOWN_ROUTE};
 pub use metrics::{Families, Metrics, StatusLabel};
+#[cfg(feature = "middleware")]
+pub use middleware::MetricsMiddleware;
