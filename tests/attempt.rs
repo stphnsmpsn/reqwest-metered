@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use prometheus_client::registry::Registry;
-use reqwest_metered::{Attempt, MethodLabel, Metrics, RouteLabel};
+use reqwest_metered::{Attempt, Families, MethodLabel, Metrics, RouteLabel};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{method, path},
@@ -28,7 +28,7 @@ async fn a_response_is_recorded_with_its_status_and_the_gauge_returns_to_zero() 
         .respond_with(ResponseTemplate::new(503))
         .mount(&server)
         .await;
-    let metrics = Metrics::new("raw");
+    let metrics = Families::default().module("raw");
     let client = reqwest::Client::new();
 
     let attempt = Attempt::begin(&metrics, MethodLabel::Get, RouteLabel("getThing"));
@@ -50,7 +50,7 @@ async fn a_response_is_recorded_with_its_status_and_the_gauge_returns_to_zero() 
 
 #[tokio::test]
 async fn a_transport_error_is_recorded_as_error() {
-    let metrics = Metrics::new("raw");
+    let metrics = Families::default().module("raw");
     let attempt = Attempt::begin(&metrics, MethodLabel::Get, RouteLabel("r"));
     let result = reqwest::Client::new()
         .get("http://127.0.0.1:9/x")
@@ -72,7 +72,7 @@ async fn a_transport_error_is_recorded_as_error() {
 
 #[tokio::test]
 async fn a_dropped_guard_releases_the_gauge_and_observes_nothing() {
-    let metrics = Metrics::new("raw");
+    let metrics = Families::default().module("raw");
     {
         let _attempt = Attempt::begin(&metrics, MethodLabel::Get, RouteLabel("r"));
         let out = encode(&metrics);
@@ -115,7 +115,7 @@ async fn a_cancelled_raw_request_still_releases_the_gauge() {
         .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
         .mount(&server)
         .await;
-    let metrics = Metrics::new("raw");
+    let metrics = Families::default().module("raw");
     let client = reqwest::Client::new();
 
     let elapsed = tokio::time::timeout(Duration::from_millis(50), async {

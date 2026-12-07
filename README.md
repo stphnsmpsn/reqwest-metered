@@ -19,9 +19,10 @@ well-known set, anything else `_OTHER`) and `path` (the `RouteLabel` you attach,
 
 ## Registering
 
-A family may only be registered once per registry, so a process with several clients creates one
-`Families`, registers it once, and gives each client its own `Metrics` handle with a distinct
-`module` value. The module may be a `&'static str` or an owned `String`.
+A family may only be registered once per registry, so a process creates one `Families`, registers
+it once, and gives each client its own `Metrics` handle with a distinct `module` value. There is
+no other way to get a handle, so a second client can never end up with a duplicate family. The
+module may be a `&'static str` or an owned `String`.
 
 ```rust
 use prometheus_client::registry::Registry;
@@ -35,9 +36,6 @@ let mut registry = Registry::default();
 families.register(&mut registry);
 // Or namespaced: families.register(registry.sub_registry_with_prefix("http_client"));
 ```
-
-`Metrics::new("name")` is the single-client shortcut: it creates its own `Families`, reachable
-through `metrics.families()` for registration.
 
 ## Raw reqwest
 

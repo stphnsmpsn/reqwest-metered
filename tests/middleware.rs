@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use prometheus_client::registry::Registry;
-use reqwest_metered::{Metrics, MetricsMiddleware, RouteLabel};
+use reqwest_metered::{Families, Metrics, MetricsMiddleware, RouteLabel};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
 use reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
 use wiremock::{
@@ -40,7 +40,7 @@ async fn route_label_masks_secret_url_path() {
         .respond_with(ResponseTemplate::new(200))
         .mount(&server)
         .await;
-    let metrics = Metrics::new("test-client");
+    let metrics = Families::default().module("test-client");
     let client = metered_client(metrics.clone());
 
     client
@@ -63,7 +63,7 @@ async fn missing_route_label_falls_back_to_unknown() {
         .respond_with(ResponseTemplate::new(200))
         .mount(&server)
         .await;
-    let metrics = Metrics::new("test-client");
+    let metrics = Families::default().module("test-client");
     let client = metered_client(metrics.clone());
 
     client
@@ -91,7 +91,7 @@ async fn records_each_attempt_status_and_retries() {
     let policy = ExponentialBackoff::builder()
         .retry_bounds(Duration::from_millis(1), Duration::from_millis(5))
         .build_with_max_retries(2);
-    let metrics = Metrics::new("test-client");
+    let metrics = Families::default().module("test-client");
     let client = ClientBuilder::new(reqwest::Client::new())
         .with(RetryTransientMiddleware::new_with_policy(policy))
         .with(MetricsMiddleware::new(metrics.clone()))
@@ -132,7 +132,7 @@ async fn a_cancelled_request_still_releases_the_in_flight_gauge() {
         .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
         .mount(&server)
         .await;
-    let metrics = Metrics::new("test-client");
+    let metrics = Families::default().module("test-client");
     let client = metered_client(metrics.clone());
 
     let elapsed = tokio::time::timeout(

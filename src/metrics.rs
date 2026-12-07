@@ -214,6 +214,13 @@ impl Families {
 }
 
 /// One client's recording handle: [`Families`] plus the `module` label value its series carry.
+///
+/// Handles come only from [`Families::module`], so every client in a process records into one
+/// family set and a second client can never create a duplicate family:
+///
+/// ```compile_fail
+/// let metrics = reqwest_metered::Metrics::new("m");
+/// ```
 #[derive(Clone, Debug)]
 pub struct Metrics {
     module: Cow<'static, str>,
@@ -221,12 +228,6 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    /// A standalone handle with its own family set, for single-client use. A process with
-    /// several HTTP clients must share one [`Families`] instead.
-    pub fn new(module: impl Into<Cow<'static, str>>) -> Self {
-        Families::default().module(module)
-    }
-
     /// The families this handle records into, for registration.
     pub fn families(&self) -> &Families {
         &self.families
@@ -336,7 +337,7 @@ mod tests {
 
     #[test]
     fn retries_family_encodes_with_total_suffix() {
-        let metrics = Metrics::new("m");
+        let metrics = Families::default().module("m");
         metrics.inc_retry(MethodLabel::Get, RouteLabel("/r"));
         let mut registry = Registry::default();
         metrics.families().register(&mut registry);
@@ -349,7 +350,7 @@ mod tests {
 
     #[test]
     fn active_requests_go_up_and_down() {
-        let metrics = Metrics::new("m");
+        let metrics = Families::default().module("m");
         metrics.inc_active(MethodLabel::Post, RouteLabel("/a"));
         metrics.inc_active(MethodLabel::Post, RouteLabel("/a"));
         metrics.dec_active(MethodLabel::Post, RouteLabel("/a"));
