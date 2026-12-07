@@ -9,26 +9,47 @@ and a cancelled request releases its in-flight count on drop instead of leaking 
 ## Series
 
 All three families share the labels `module` (which client), `method` (the OpenTelemetry
-well-known set, anything else `_OTHER`) and `path` (the route label you attach, never the URL).
+well-known set, anything else `_OTHER`) and `path` (the `RouteLabel` you attach, never the URL).
 
-| Family | Type | Extra labels |
-|---|---|---|
+| Family                     | Type      | Extra labels                              |
+|----------------------------|-----------|-------------------------------------------|
 | `request_duration_seconds` | histogram | `status_code`: the numeric code or `error` |
-| `active_requests` | gauge | |
-| `retries_total` | counter | |
+| `active_requests`          | gauge     |                                           |
+| `retries_total`            | counter   |                                           |
 
-Register one `Families` per process and hand each client a `Metrics` handle with its own
-`module` value. Families may only be registered once per registry.
+## Registering
+
+A family may only be registered once per registry, so a process with several clients creates one
+`Families`, registers it once, and gives each client its own `Metrics` handle with a distinct
+`module` value. The module may be a `&'static str` or an owned `String`.
+
+```rust
+use prometheus_client::registry::Registry;
+use reqwest_metered::Families;
+
+let families = Families::default();
+let search = families.module("search");
+let billing = families.module(format!("tenant/{}", "acme"));
+
+let mut registry = Registry::default();
+families.register(&mut registry);
+// Or namespaced: families.register(registry.sub_registry_with_prefix("http_client"));
+```
+
+`Metrics::new("name")` is the single-client shortcut: it creates its own `Families`, reachable
+through `metrics.families()` for registration.
 
 ## Raw reqwest
 
-```rust
-use reqwest_metered::{Attempt, MethodLabel, Metrics};
+```rust,no_run
+use reqwest_metered::{Attempt, MethodLabel, Metrics, RouteLabel};
 
-let metrics = Metrics::new("search");
-let attempt = Attempt::begin(&metrics, MethodLabel::Get, "searchItems");
-let result = client.get(url).send().await;
-attempt.finish(&result);
+async fn search(client: &reqwest::Client, metrics: &Metrics) -> reqwest::Result<reqwest::Response> {
+    let attempt = Attempt::begin(metrics, MethodLabel::Get, RouteLabel("searchItems"));
+    let result = client.get("https://api.example.com/search").send().await;
+    attempt.finish(&result);
+    result
+}
 ```
 
 The guard increments `active_requests` on `begin`, observes the duration and status on
@@ -38,16 +59,26 @@ The guard increments `active_requests` on `begin`, observes the duration and sta
 
 With the default `middleware` feature:
 
-```rust
-use reqwest_metered::{MetricsMiddleware, Metrics, RouteLabel};
-use reqwest_middleware::ClientBuilder;
+```rust,no_run
+use reqwest_metered::{Metrics, MetricsMiddleware, RouteLabel};
+use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
+use reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
 
-let client = ClientBuilder::new(reqwest::Client::new())
-    .with(retry_middleware)                       // outer: retries
-    .with(MetricsMiddleware::new(Metrics::new("search")))  // inner: sees every attempt
-    .build();
+fn client(metrics: Metrics) -> ClientWithMiddleware {
+    let retry = ExponentialBackoff::builder().build_with_max_retries(3);
+    ClientBuilder::new(reqwest::Client::new())
+        .with(RetryTransientMiddleware::new_with_policy(retry)) // outer: retries
+        .with(MetricsMiddleware::new(metrics)) // inner: sees every attempt
+        .build()
+}
 
-client.get(url).with_extension(RouteLabel("searchItems")).send().await?;
+async fn search(client: &ClientWithMiddleware) -> reqwest_middleware::Result<reqwest::Response> {
+    client
+        .get("https://api.example.com/search")
+        .with_extension(RouteLabel("searchItems"))
+        .send()
+        .await
+}
 ```
 
 Put the metrics middleware *inside* the retry middleware so each attempt is observed with its

@@ -3,8 +3,10 @@
 // Integration tests may unwrap; the crate-wide deny is for production code.
 #![allow(clippy::unwrap_used)]
 
+use std::time::Duration;
+
 use prometheus_client::registry::Registry;
-use reqwest_metered::{Attempt, MethodLabel, Metrics};
+use reqwest_metered::{Attempt, MethodLabel, Metrics, RouteLabel};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{method, path},
@@ -29,7 +31,7 @@ async fn a_response_is_recorded_with_its_status_and_the_gauge_returns_to_zero() 
     let metrics = Metrics::new("raw");
     let client = reqwest::Client::new();
 
-    let attempt = Attempt::begin(&metrics, MethodLabel::Get, "getThing");
+    let attempt = Attempt::begin(&metrics, MethodLabel::Get, RouteLabel("getThing"));
     let result = client.get(format!("{}/thing", server.uri())).send().await;
     attempt.finish(&result);
 
@@ -49,7 +51,7 @@ async fn a_response_is_recorded_with_its_status_and_the_gauge_returns_to_zero() 
 #[tokio::test]
 async fn a_transport_error_is_recorded_as_error() {
     let metrics = Metrics::new("raw");
-    let attempt = Attempt::begin(&metrics, MethodLabel::Get, "r");
+    let attempt = Attempt::begin(&metrics, MethodLabel::Get, RouteLabel("r"));
     let result = reqwest::Client::new()
         .get("http://127.0.0.1:9/x")
         .send()
@@ -72,7 +74,7 @@ async fn a_transport_error_is_recorded_as_error() {
 async fn a_dropped_guard_releases_the_gauge_and_observes_nothing() {
     let metrics = Metrics::new("raw");
     {
-        let _attempt = Attempt::begin(&metrics, MethodLabel::Get, "r");
+        let _attempt = Attempt::begin(&metrics, MethodLabel::Get, RouteLabel("r"));
         let out = encode(&metrics);
         assert!(
             out.contains(r#"active_requests{module="raw",method="GET",path="r"} 1"#),
@@ -96,4 +98,41 @@ fn method_label_is_the_well_known_set_or_other() {
         MethodLabel::Other
     );
     assert_eq!(MethodLabel::Other.as_str(), "_OTHER");
+}
+
+#[test]
+fn the_unknown_route_is_a_route_label() {
+    assert_eq!(RouteLabel::UNKNOWN.0, "unknown");
+}
+
+/// A caller that gives up at the `.await` drops the guard mid-flight. The gauge must still
+/// return to zero, with no middleware stack involved.
+#[tokio::test]
+async fn a_cancelled_raw_request_still_releases_the_gauge() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/slow"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+        .mount(&server)
+        .await;
+    let metrics = Metrics::new("raw");
+    let client = reqwest::Client::new();
+
+    let elapsed = tokio::time::timeout(Duration::from_millis(50), async {
+        let attempt = Attempt::begin(&metrics, MethodLabel::Get, RouteLabel("slow"));
+        let result = client.get(format!("{}/slow", server.uri())).send().await;
+        attempt.finish(&result);
+    })
+    .await;
+    assert!(
+        elapsed.is_err(),
+        "the request must still be in flight when dropped"
+    );
+
+    let out = encode(&metrics);
+    assert!(
+        out.contains(r#"active_requests{module="raw",method="GET",path="slow"} 0"#),
+        "{out}"
+    );
+    assert!(!out.contains("request_duration_seconds_count{"), "{out}");
 }

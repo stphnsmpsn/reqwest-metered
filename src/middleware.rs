@@ -6,7 +6,7 @@ use http::Extensions;
 use reqwest::{Request, Response};
 use reqwest_middleware::{Middleware, Next, Result};
 
-use crate::{Attempt, MethodLabel, Metrics, RouteLabel, UNKNOWN_ROUTE};
+use crate::{Attempt, MethodLabel, Metrics, RouteLabel};
 
 /// Per-request attempt counter, stored in the request [`Extensions`] so it survives across
 /// retries (`reqwest-retry` threads the same `Extensions` through every attempt). Assumes a
@@ -25,6 +25,7 @@ pub struct MetricsMiddleware {
 }
 
 impl MetricsMiddleware {
+    /// Record every attempt through `metrics`.
     pub fn new(metrics: Metrics) -> Self {
         Self { metrics }
     }
@@ -34,7 +35,10 @@ impl MetricsMiddleware {
 impl Middleware for MetricsMiddleware {
     async fn handle(&self, req: Request, ext: &mut Extensions, next: Next<'_>) -> Result<Response> {
         let method = MethodLabel::from(req.method());
-        let route = ext.get::<RouteLabel>().map_or(UNKNOWN_ROUTE, |r| r.0);
+        let route = ext
+            .get::<RouteLabel>()
+            .copied()
+            .unwrap_or(RouteLabel::UNKNOWN);
 
         // Any attempt beyond the first is a retry.
         let attempt = ext.get::<AttemptCount>().map_or(0, |c| c.0);

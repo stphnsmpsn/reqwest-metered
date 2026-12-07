@@ -8,6 +8,7 @@ repository   = "https://github.com/stphnsmpsn/reqwest-metered"
 description  = "Per-attempt Prometheus metrics for reqwest clients: a transport-agnostic guard plus a reqwest-middleware adapter"
 keywords     = ["reqwest", "prometheus", "metrics", "middleware", "observability"]
 categories   = ["web-programming::http-client", "development-tools::profiling"]
+exclude      = [".github", ".idea"]
 
 [features]
 default    = ["middleware"]

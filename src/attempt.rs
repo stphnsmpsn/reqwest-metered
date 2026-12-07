@@ -4,79 +4,36 @@ use std::{fmt::Write as _, time::Instant};
 
 use prometheus_client::encoding::{EncodeLabelValue, LabelValueEncoder};
 
-use crate::{Metrics, StatusLabel};
+use crate::{MethodLabel, Metrics, StatusLabel};
 
-/// Low-cardinality route label for a request.
+/// Low-cardinality route label for a request: an operation id or a route template, never the
+/// request URL, which can embed credentials (`/v2/<api-key>/...`) and has unbounded cardinality.
 ///
 /// With the `middleware` feature, insert it into a request's extensions via
 /// `reqwest_middleware::RequestBuilder::with_extension`; requests without one are labelled
-/// [`UNKNOWN_ROUTE`]. The raw URL path is never used: it can embed credentials
-/// (`/v2/<api-key>/...`) and has unbounded cardinality.
-#[derive(Clone, Copy, Debug)]
+/// [`RouteLabel::UNKNOWN`].
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct RouteLabel(pub &'static str);
 
-/// Fallback `path` label for requests carrying no [`RouteLabel`].
-pub const UNKNOWN_ROUTE: &str = "unknown";
-
-/// The `method` label per the OpenTelemetry `http.request.method` convention: the well-known
-/// set verbatim, anything else collapsed to `_OTHER` so the label stays bounded.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum MethodLabel {
-    Get,
-    Head,
-    Post,
-    Put,
-    Delete,
-    Connect,
-    Options,
-    Trace,
-    Patch,
-    /// Any method outside the well-known set.
-    Other,
+impl RouteLabel {
+    /// The `path` label for requests carrying no route label.
+    pub const UNKNOWN: RouteLabel = RouteLabel("unknown");
 }
 
-impl MethodLabel {
-    /// The label value as it appears in the exposition.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            MethodLabel::Get => "GET",
-            MethodLabel::Head => "HEAD",
-            MethodLabel::Post => "POST",
-            MethodLabel::Put => "PUT",
-            MethodLabel::Delete => "DELETE",
-            MethodLabel::Connect => "CONNECT",
-            MethodLabel::Options => "OPTIONS",
-            MethodLabel::Trace => "TRACE",
-            MethodLabel::Patch => "PATCH",
-            MethodLabel::Other => "_OTHER",
-        }
-    }
-}
-
-impl From<&reqwest::Method> for MethodLabel {
-    fn from(method: &reqwest::Method) -> Self {
-        match *method {
-            reqwest::Method::GET => MethodLabel::Get,
-            reqwest::Method::HEAD => MethodLabel::Head,
-            reqwest::Method::POST => MethodLabel::Post,
-            reqwest::Method::PUT => MethodLabel::Put,
-            reqwest::Method::DELETE => MethodLabel::Delete,
-            reqwest::Method::CONNECT => MethodLabel::Connect,
-            reqwest::Method::OPTIONS => MethodLabel::Options,
-            reqwest::Method::TRACE => MethodLabel::Trace,
-            reqwest::Method::PATCH => MethodLabel::Patch,
-            _ => MethodLabel::Other,
-        }
-    }
-}
-
-impl EncodeLabelValue for MethodLabel {
+impl EncodeLabelValue for RouteLabel {
     fn encode(&self, encoder: &mut LabelValueEncoder) -> Result<(), std::fmt::Error> {
-        encoder.write_str(self.as_str())
+        encoder.write_str(self.0)
     }
 }
 
 /// One in-flight HTTP attempt.
+///
+/// The in-flight gauge can only move through a guard, so it cannot be left unbalanced:
+///
+/// ```compile_fail
+/// let metrics = reqwest_metered::Metrics::new("m");
+/// metrics.inc_active(reqwest_metered::MethodLabel::Get, reqwest_metered::RouteLabel("r"));
+/// ```
 ///
 /// [`Attempt::begin`] increments `active_requests` and starts the clock; [`Attempt::finish`]
 /// observes the duration with the response's status (or `error`) and releases the count. The
@@ -88,13 +45,13 @@ impl EncodeLabelValue for MethodLabel {
 pub struct Attempt {
     metrics: Metrics,
     method: MethodLabel,
-    route: &'static str,
+    route: RouteLabel,
     start: Instant,
 }
 
 impl Attempt {
     /// Start an attempt: `active_requests` goes up, the clock starts.
-    pub fn begin(metrics: &Metrics, method: MethodLabel, route: &'static str) -> Self {
+    pub fn begin(metrics: &Metrics, method: MethodLabel, route: RouteLabel) -> Self {
         metrics.inc_active(method, route);
         Self {
             metrics: metrics.clone(),
